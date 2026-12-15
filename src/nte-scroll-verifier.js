@@ -20,11 +20,11 @@ function selectionIsConfirmed(selection, panelStable) {
     Array.isArray(selection.candidates) && selection.candidates.length === 1 && sameSlot(selection.selected, selection.candidates[0]);
 }
 
-function selectionState(frame) {
+function selectionState(frame, panelStable) {
   const selection = frame.selection;
   if (!selection) return { state: 'absent', confirmed: false };
   if (!Array.isArray(selection.candidates) || selection.candidates.length !== 1) return { state: 'ambiguous', confirmed: false };
-  if (!selectionIsConfirmed(selection, frame.panelStable)) return { state: 'unconfirmed', confirmed: false };
+  if (!selectionIsConfirmed(selection, panelStable)) return { state: 'unconfirmed', confirmed: false };
   return { state: 'confirmed', confirmed: true, selected: selection.selected };
 }
 
@@ -38,7 +38,15 @@ async function fingerprintFrame(frame) {
   if (!Buffer.isBuffer(frame?.buffer)) throw new TypeError('nte-scroll-frame-buffer-required');
   const { data, info } = await sharp(frame.buffer).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   if (info.width !== 1280 || info.height !== 720) throw new Error('nte-scroll-client-size-unverified');
-  const frameSha256 = frame.source?.sha256 ?? sha256(frame.buffer);
+  const frameSha256 = sha256(frame.buffer);
+  if (frame.source?.sha256 !== undefined && frame.source.sha256 !== frameSha256) throw new Error('nte-scroll-frame-sha256-mismatch');
+  const panelBytes = Buffer.allocUnsafe(nteScrollGeometry.panel.width * nteScrollGeometry.panel.height * info.channels);
+  let panelTarget = 0;
+  for (let y = nteScrollGeometry.panel.top; y < nteScrollGeometry.panel.top + nteScrollGeometry.panel.height; y += 1) {
+    const start = (y * info.width + nteScrollGeometry.panel.left) * info.channels;
+    data.copy(panelBytes, panelTarget, start, start + nteScrollGeometry.panel.width * info.channels);
+    panelTarget += nteScrollGeometry.panel.width * info.channels;
+  }
   const cards = nteSlots.map(slot => {
     // The 7px inset deliberately excludes the pink selection border. The result
     // is viewport evidence only; it is never promoted to a copy identity.
@@ -51,7 +59,7 @@ async function fingerprintFrame(frame) {
     }
     return sha256(bytes);
   });
-  return { frameSha256, rows: Array.from({ length: 4 }, (_, row) => cards.slice(row * 7, row * 7 + 7)) };
+  return { frameSha256, panelSha256: sha256(panelBytes), rows: Array.from({ length: 4 }, (_, row) => cards.slice(row * 7, row * 7 + 7)) };
 }
 
 function rowsMatch(before, after, beforeRow, afterRow) {
@@ -72,8 +80,12 @@ function partial(reason, before, after, details = {}) {
 export async function reconcileNteScroll(beforeFrame, afterFrame, { confirmedObservations = [] } = {}) {
   const [before, after] = await Promise.all([fingerprintFrame(beforeFrame), fingerprintFrame(afterFrame)]);
   const trace = { confirmedObservations: [...confirmedObservations], inputFrames: [before.frameSha256, after.frameSha256] };
-  const previousSelection = selectionState(beforeFrame);
-  const currentSelection = selectionState(afterFrame);
+  // A caller may explicitly reject stability, but may not assert it over the
+  // actual panel pixels. The same 348x496 detail region must match in both
+  // supplied frames before either selection can support a transition.
+  const panelStable = before.panelSha256 === after.panelSha256 && beforeFrame.panelStable !== false && afterFrame.panelStable !== false;
+  const previousSelection = selectionState(beforeFrame, panelStable);
+  const currentSelection = selectionState(afterFrame, panelStable);
   if (previousSelection.state === 'ambiguous' || currentSelection.state === 'ambiguous') {
     return partial('selection-ambiguous', before, after, { ...trace, selection: { previous: previousSelection.state, current: currentSelection.state } });
   }
