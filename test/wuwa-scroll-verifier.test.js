@@ -265,3 +265,83 @@ test('Scenario 4 (Filter, order, conservative cutoff): cuts off only when criter
   assert.equal(noFilterCriterion.reason, 'filter-criterion-not-demonstrated');
   assert.equal(noFilterCriterion.pending.length, 2);
 });
+
+test('Hardening: guards selection metadata, displacement edge cases, non-finite minLevel, and separates output fields', async () => {
+  // Invalid/empty/partial-row selection metadata must never reconcile.
+  const emptySlotSelection = { verified: true, confirmed: true, candidates: [{}], selected: {} };
+  const emptySlotResult = await reconcileWuwaScroll(
+    await fixture([1, 2, 3], { selection: emptySlotSelection }),
+    await fixture([2, 3, 4]),
+  );
+  assert.equal(emptySlotResult.status, 'partial');
+  assert.equal(emptySlotResult.reason, 'selection-or-panel-unconfirmed');
+  assert.equal(emptySlotResult.coverageConfirmed, false);
+
+  const partialSlotSelection = {
+    verified: true,
+    confirmed: true,
+    candidates: [{ row: 3, column: 0 }],
+    selected: { row: 3, column: 0 },
+  };
+  const partialSlotResult = await reconcileWuwaScroll(
+    await fixture([1, 2, 3], { selection: partialSlotSelection }),
+    await fixture([2, 3, 4]),
+  );
+  assert.equal(partialSlotResult.status, 'partial');
+  assert.equal(partialSlotResult.reason, 'selection-ambiguous');
+  assert.equal(partialSlotResult.coverageConfirmed, false);
+
+  const noCandidatesSelection = { verified: true, confirmed: true, candidates: [], selected: wuwaSlots[0] };
+  const noCandidatesResult = await reconcileWuwaScroll(
+    await fixture([1, 2, 3], { selection: noCandidatesSelection }),
+    await fixture([2, 3, 4]),
+  );
+  assert.equal(noCandidatesResult.status, 'partial');
+  assert.equal(noCandidatesResult.reason, 'selection-or-panel-unconfirmed');
+
+  // Zero-displacement (no scroll) and reverse-scroll stay partial conservatively.
+  const noScroll = await reconcileWuwaScroll(await fixture([1, 2, 3]), await fixture([1, 2, 3]));
+  assert.equal(noScroll.status, 'partial');
+  assert.equal(noScroll.reason, 'scroll-unconfirmed');
+  assert.equal(noScroll.coverageConfirmed, false);
+  assert.equal(noScroll.partialRowExcluded, true);
+  assert.equal(noScroll.copyIdentity, 'unconfirmed');
+  assert.equal(noScroll.globalOrdering, 'unconfirmed');
+  assert.equal('rarityPolicy' in noScroll, false);
+
+  const reverseScroll = await reconcileWuwaScroll(await fixture([2, 3, 4]), await fixture([1, 2, 3]));
+  assert.equal(reverseScroll.status, 'partial');
+  assert.equal(reverseScroll.reason, 'insufficient-anchoring');
+  assert.equal(reverseScroll.missingCount, 'unknown');
+
+  // Newly exposed row 2 degraded during 1-row scroll stays partial.
+  const fadedNewRow = await reconcileWuwaScroll(
+    await fixture([1, 2, 3]),
+    await fixture([2, 3, 4], { fadedRows: [2] }),
+  );
+  assert.equal(fadedNewRow.status, 'partial');
+  assert.equal(fadedNewRow.reason, 'edge-row-degraded');
+
+  // Non-finite minLevel and unsupported order never trigger early cutoff.
+  const nanFilter = evaluateWuwaScopeAndCutoff(
+    [makeObs(0, 90), makeObs(1, 10)],
+    { hypothetical: true, order: { field: 'level', direction: 'desc', demonstrated: true }, filter: { minLevel: Number.NaN, demonstrated: true } },
+  );
+  assert.equal(nanFilter.status, 'partial');
+  assert.equal(nanFilter.earlyCutoff, false);
+  assert.equal(nanFilter.reason, 'filter-criterion-not-demonstrated');
+  assert.equal(nanFilter.rarityPolicy, 'ignored-unqualified');
+  assert.equal('copyIdentity' in nanFilter, false);
+  assert.equal('globalOrdering' in nanFilter, false);
+  assert.equal('partialRowExcluded' in nanFilter, false);
+
+  const unsupportedOrder = evaluateWuwaScopeAndCutoff(
+    [makeObs(0, 90), makeObs(1, 10)],
+    { hypothetical: true, order: { field: 'rarity', direction: 'desc', demonstrated: true }, filter: { minLevel: 20, demonstrated: true } },
+  );
+  assert.equal(unsupportedOrder.status, 'partial');
+  assert.equal(unsupportedOrder.earlyCutoff, false);
+  assert.equal(unsupportedOrder.reason, 'ordering-not-demonstrated');
+
+  assert.throws(() => evaluateWuwaScopeAndCutoff(null), /wuwa-observations-array-required/);
+});

@@ -37,7 +37,21 @@ export const wuwaSlots = Object.freeze(
 export const WUWA_MINIMUM_ANCHOR_ROWS = 2;
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const sameSlot = (a, b) => a && b && a.row === b.row && a.column === b.column;
+
+function isCompleteSlot(slot) {
+  return (
+    Boolean(slot) &&
+    typeof slot === 'object' &&
+    Number.isInteger(slot.row) &&
+    slot.row >= 0 &&
+    slot.row < wuwaScrollGeometry.grid.fullRows &&
+    Number.isInteger(slot.column) &&
+    slot.column >= 0 &&
+    slot.column < wuwaScrollGeometry.grid.columns
+  );
+}
+
+const sameSlot = (a, b) => isCompleteSlot(a) && isCompleteSlot(b) && a.row === b.row && a.column === b.column;
 
 function selectionIsConfirmed(selection, panelStable) {
   return (
@@ -55,15 +69,24 @@ function selectionIsConfirmed(selection, panelStable) {
 
 function selectionState(frame, panelStable) {
   const selection = frame.selection;
-  if (!selection) return { state: 'absent', confirmed: false };
+  if (!selection || typeof selection !== 'object' || Array.isArray(selection)) {
+    return { state: 'absent', confirmed: false };
+  }
+  const hasPartialCandidateSlot =
+    selection.selected?.row === wuwaScrollGeometry.grid.partialRow ||
+    (Array.isArray(selection.candidates) &&
+      selection.candidates.some(candidate => candidate?.row === wuwaScrollGeometry.grid.partialRow));
   if (
     selection.ambiguous === true ||
     selection.partialHasCandidate === true ||
+    hasPartialCandidateSlot ||
     (Array.isArray(selection.uncertainComplete) && selection.uncertainComplete.length > 0) ||
-    !Array.isArray(selection.candidates) ||
-    selection.candidates.length !== 1
+    (Array.isArray(selection.candidates) && selection.candidates.length > 1)
   ) {
     return { state: 'ambiguous', confirmed: false };
+  }
+  if (!Array.isArray(selection.candidates) || selection.candidates.length === 0) {
+    return { state: 'unconfirmed', confirmed: false };
   }
   if (!selectionIsConfirmed(selection, panelStable)) {
     return { state: 'unconfirmed', confirmed: false };
@@ -72,8 +95,8 @@ function selectionState(frame, panelStable) {
 }
 
 function fullRows(frame) {
-  const faded = new Set(frame.fadedRows ?? []);
-  const incomplete = new Set(frame.incompleteRows ?? []);
+  const faded = new Set(Array.isArray(frame.fadedRows) ? frame.fadedRows : []);
+  const incomplete = new Set(Array.isArray(frame.incompleteRows) ? frame.incompleteRows : []);
   // Row 3 is always partial/clipped in 1280x720 and is never eligible as a full row.
   return [0, 1, 2].filter(row => !faded.has(row) && !incomplete.has(row));
 }
@@ -139,23 +162,22 @@ function partial(reason, before, after, details = {}) {
 // Reconciles viewport rows conservatively; never promotes visual matches to copy identity or coverage.
 export async function reconcileWuwaScroll(beforeFrame, afterFrame, { confirmedObservations = [] } = {}) {
   const [before, after] = await Promise.all([fingerprintFrame(beforeFrame), fingerprintFrame(afterFrame)]);
-  const trace = {
-    confirmedObservations: [...confirmedObservations],
-    inputFrames: [before.frameSha256, after.frameSha256],
-  };
-
+  const panelSha256Equal = before.panelSha256 === after.panelSha256;
   const panelStable =
-    before.panelSha256 === after.panelSha256 &&
+    panelSha256Equal &&
     beforeFrame.panelStable !== false &&
     afterFrame.panelStable !== false;
   const previousSelection = selectionState(beforeFrame, panelStable);
   const currentSelection = selectionState(afterFrame, panelStable);
+  const trace = {
+    confirmedObservations: Array.isArray(confirmedObservations) ? [...confirmedObservations] : [],
+    inputFrames: [before.frameSha256, after.frameSha256],
+    selection: { previous: previousSelection.state, current: currentSelection.state },
+    panel: { stable: panelStable, sha256Equal: panelSha256Equal },
+  };
 
   if (previousSelection.state === 'ambiguous' || currentSelection.state === 'ambiguous') {
-    return partial('selection-ambiguous', before, after, {
-      ...trace,
-      selection: { previous: previousSelection.state, current: currentSelection.state },
-    });
+    return partial('selection-ambiguous', before, after, trace);
   }
   if (
     previousSelection.state === 'absent' ||
@@ -163,10 +185,7 @@ export async function reconcileWuwaScroll(beforeFrame, afterFrame, { confirmedOb
     previousSelection.state === 'unconfirmed' ||
     currentSelection.state === 'unconfirmed'
   ) {
-    return partial('selection-or-panel-unconfirmed', before, after, {
-      ...trace,
-      selection: { previous: previousSelection.state, current: currentSelection.state },
-    });
+    return partial('selection-or-panel-unconfirmed', before, after, trace);
   }
 
   const previousRows = fullRows(beforeFrame);
@@ -234,7 +253,8 @@ export async function reconcileWuwaScroll(beforeFrame, afterFrame, { confirmedOb
 
   const newRows = currentRows.filter(row => !match.rows.includes(row));
   if (newRows.length !== 1) {
-    return partial('scroll-unconfirmed', before, after, { ...trace, match, newRows });
+    const degraded = currentRows.length < wuwaScrollGeometry.grid.fullRows;
+    return partial(degraded ? 'edge-row-degraded' : 'scroll-unconfirmed', before, after, { ...trace, match, newRows });
   }
 
   const alreadyVisitedSlots = wuwaSlots.filter(slot => match.rows.includes(slot.row));
@@ -257,13 +277,17 @@ export async function reconcileWuwaScroll(beforeFrame, afterFrame, { confirmedOb
     confirmedObservations: trace.confirmedObservations,
     copyIdentity: 'unconfirmed',
     globalOrdering: 'unconfirmed',
-    selection: { previous: previousSelection.state, current: currentSelection.state },
+    selection: trace.selection,
+    panel: trace.panel,
   };
 }
 
 // Evaluates hypothetical scope, ordering, and conservative early cutoff.
 // WuWa rarity is never qualified and never drives inclusion, exclusion, or cutoff.
 export function evaluateWuwaScopeAndCutoff(observations, scope = {}) {
+  if (!Array.isArray(observations)) {
+    throw new TypeError('wuwa-observations-array-required');
+  }
   const hypothetical = scope.hypothetical !== false;
   const order = {
     field: scope.order?.field ?? null,
@@ -271,7 +295,7 @@ export function evaluateWuwaScopeAndCutoff(observations, scope = {}) {
     demonstrated: scope.order?.demonstrated === true,
   };
   const filter = {
-    minLevel: typeof scope.filter?.minLevel === 'number' ? scope.filter.minLevel : null,
+    minLevel: Number.isFinite(scope.filter?.minLevel) ? scope.filter.minLevel : null,
     demonstrated: scope.filter?.demonstrated === true,
   };
 
@@ -354,8 +378,10 @@ export function evaluateWuwaScopeAndCutoff(observations, scope = {}) {
   let reason = 'scope-evaluated-without-cutoff';
   if (orderContradiction) reason = 'order-contradiction';
   else if (hasUnreadable) reason = 'unreadable-values-present';
-  else if (!filter.demonstrated || typeof filter.minLevel !== 'number') reason = 'filter-criterion-not-demonstrated';
-  else if (!order.demonstrated) reason = 'ordering-not-demonstrated';
+  else if (!filter.demonstrated || filter.minLevel === null) reason = 'filter-criterion-not-demonstrated';
+  else if (!order.demonstrated || order.field !== 'level' || order.direction !== 'desc') {
+    reason = 'ordering-not-demonstrated';
+  }
 
   return {
     status: 'partial',
