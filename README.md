@@ -13,7 +13,7 @@ Scanner local de equipamentos para poupar a digitação de dados úteis ao Advis
 
 **HSR — primeiro percurso útil concluído localmente:** Cones de Luz 3/4/5 estrelas nível 20+, com nome/nível/sobreposição. D/A alternam o sentido das linhas e S desce. A coleta de 04/11 chegou ao corte; o replay das imagens confirmou **66 elegíveis**, sem níveis pendentes. Cristian revisou separadamente os cinco campos então incertos; a grafia da posição 41 foi corrigida em nova revisão. Guia, resultado revisado e pacote atual em [HSR](docs/hsr-scan.md). Não é aprovação integral de precisão; pacotes anteriores e resultados originais permanecem preservados.
 
-**Genshin — percurso em validação:** uma execução no jogo alcançou o corte 60+, com 90 posições de nível reconhecido dentro do corte. A raridade foi reprocessada offline nas imagens salvas; falta avaliação independente da precisão. O percurso requer Node.js, dependências e modelo inglês preparados no próprio repositório; pacotes extraídos anteriormente não recebem essa atualização. [Preparação e saída](docs/genshin-pilot.md).
+**Genshin — percurso 60+ entregue:** o percurso requer Node.js, dependências e modelo inglês preparados no próprio repositório; pacotes extraídos anteriormente não recebem essa atualização. [Preparação, saída e limites](docs/genshin-pilot.md).
 
 Na raiz do repositório, o ambiente Python/OCR precisa estar preparado no cache do laboratório. A distribuição em pasta inclui essas dependências: extraia o ZIP completo e use a entrada de dentro dele. O `.exe` apenas chama o CMD; mantenha ambos junto dos scripts e runtime. Montagem, verificação e limites do protótipo local estão no [guia portátil](docs/zzz-portable.md); preparação e diagnósticos da coleta estão no [guia ZZZ](docs/zzz-scan.md). Não é necessário instalar Node.js para esse caminho.
 
@@ -32,6 +32,7 @@ Nada é aplicado automaticamente ao Advisor. Uma coleta filtrada não remove dad
 | Documento | Finalidade |
 |---|---|
 | [AGENTS.md](AGENTS.md) | Regras estáveis para trabalhar no laboratório |
+| [Coordenação e revisão dos pilotos OCR](docs/orchestration-workflow.md) | Divisão do trabalho, recuperação de tentativas e revisão por evidência |
 | [Guia ZZZ](docs/zzz-scan.md) | Preparação, execução, saídas, falhas e contratos atuais |
 | [Piloto Genshin](docs/genshin-pilot.md) | Preparação e limites do piloto atual em 1280×720 |
 | [Pacote portátil](docs/zzz-portable.md) | Build local, runtime incluído, uso e limites de distribuição |
