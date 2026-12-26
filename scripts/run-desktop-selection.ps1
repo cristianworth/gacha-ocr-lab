@@ -9,6 +9,13 @@ $entry = [IO.Path]::GetFullPath($EntryDirectory)
 if (![string]::Equals((Split-Path -Parent $entry), (Join-Path $root '.cache\desktop-pilot'), [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Controle deve ser filho direto de .cache\desktop-pilot desta instalacao.'
 }
+# Reject redirected control directories before creating any output files.
+foreach ($directory in @((Join-Path $root '.cache'), (Join-Path $root '.cache\desktop-pilot'), $entry)) {
+    $item = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
+    if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Diretorio de controle deve existir e nao pode ser redirecionado.'
+    }
+}
 $stream = [IO.FileStream]::new((Join-Path $entry 'console.log'), [IO.FileMode]::CreateNew,
     [IO.FileAccess]::Write, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
 $writer = [IO.StreamWriter]::new($stream, [Text.Encoding]::Unicode)
