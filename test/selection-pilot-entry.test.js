@@ -119,8 +119,10 @@ test('Windows wrapper reports missing Node without UAC', { skip: process.platfor
   const { resolve } = await import('node:path');
   const root = resolve(import.meta.dirname,'..'), cwd = await setup(t), ps = join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'), script = join(root,'scripts','start-selection-pilot.ps1');
   const args = ['-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',script,'-Game','wuwa','-Check'];
-  const missing = spawnSync(ps,args,{cwd,env:{...process.env,Path:''},encoding:'utf8'});
-  assert.equal(missing.status,1); assert.match(missing.stdout,/Node\.js 22/);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  const missing = spawnSync(ps,args,{cwd,env:{...env,PATH:''},encoding:'utf8'});
+  assert.equal(missing.status,1); assert.match(missing.stdout,/Node\.js 22/,missing.stderr);
+  assert.equal(missing.stderr,'');
 });
 
 test('conflicting markers fail even when a valid session exists', async t => {
