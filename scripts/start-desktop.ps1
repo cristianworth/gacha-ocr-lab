@@ -93,8 +93,16 @@ function Reset-DesktopControls {
     $Context.FolderButton.Enabled = $hasResult
 }
 
+function ConvertTo-DesktopPathArgument {
+    param([Parameter(Mandatory)][string]$Path)
+    # Windows file paths cannot contain a double quote. Reject it before building
+    # the Windows PowerShell 5.1 command line, which has no ArgumentList API.
+    if ($Path.Contains('"') -or $Path.EndsWith('\')) { throw 'Caminho invalido para iniciar processo.' }
+    return '"{0}"' -f $Path
+}
+
 function Start-DesktopSelectionProcess {
-    param([Parameter(Mandatory)]$Context, [ValidateSet('list','run')][string]$Action)
+    param([Parameter(Mandatory)]$Context, [Parameter(Mandatory)][ValidateSet('list','run')][string]$Action)
     if ($null -ne $Context.Active -or $Context.Closing -or $Context.Game.SelectedIndex -notin @(3,4)) { return }
     if ($Action -eq 'run' -and (!$Context.Prepared.Checked -or $Context.PilotWindow.SelectedIndex -lt 0)) { return }
     $game = if ($Context.Game.SelectedIndex -eq 3) { 'wuwa' } else { 'nte' }
@@ -118,8 +126,8 @@ function Start-DesktopSelectionProcess {
         $Context.PathLabel.Text = "Log desta abertura: $(Join-Path $entry 'console.log'). A sessao sera criada pelo piloto."
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -Game {1} -Action {2} -EntryDirectory "{3}"' -f `
-            (Join-Path $Context.Root 'scripts\run-desktop-selection.ps1'), $game, $Action, $entry
+        $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -Game {1} -Action {2} -EntryDirectory {3}' -f `
+            (ConvertTo-DesktopPathArgument (Join-Path $Context.Root 'scripts\run-desktop-selection.ps1')), $game, $Action, (ConvertTo-DesktopPathArgument $entry)
         $info.WorkingDirectory = $Context.Root
         $info.UseShellExecute = $false
         $info.CreateNoWindow = $true
@@ -224,14 +232,15 @@ function Start-DesktopRun {
         $info = [Diagnostics.ProcessStartInfo]::new()
         $info.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
         if ($Context.Simulation) {
-            $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -RunDirectory "{1}" -Outcome {2} -StepMilliseconds {3}' -f `
-                $script:DesktopSimulationWorker, $run, $Context.Outcome, $Context.StepMilliseconds
+            if ($Context.Outcome -notin @('Complete','Partial','Error','Quick') -or $Context.StepMilliseconds -isnot [int] -or $Context.StepMilliseconds -lt 50 -or $Context.StepMilliseconds -gt 10000) { throw 'Parametros de simulacao invalidos.' }
+            $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -RunDirectory {1} -Outcome {2} -StepMilliseconds {3}' -f `
+                (ConvertTo-DesktopPathArgument $script:DesktopSimulationWorker), (ConvertTo-DesktopPathArgument $run), $Context.Outcome, $Context.StepMilliseconds
         } elseif ($selectedGame -eq 'genshin') {
-            $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -RunDirectory "{1}"' -f `
-                (Join-Path $Context.Root 'scripts\run-desktop-genshin.ps1'), $run
+            $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -RunDirectory {1}' -f `
+                (ConvertTo-DesktopPathArgument (Join-Path $Context.Root 'scripts\run-desktop-genshin.ps1')), (ConvertTo-DesktopPathArgument $run)
         } else {
-            $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}" -RunDirectory "{1}" -Game {2}' -f `
-                (Join-Path $Context.Root 'scripts\run-desktop-zzz.ps1'), $run, $selectedGame
+            $info.Arguments = '-NoLogo -NoProfile -ExecutionPolicy Bypass -File {0} -RunDirectory {1} -Game {2}' -f `
+                (ConvertTo-DesktopPathArgument (Join-Path $Context.Root 'scripts\run-desktop-zzz.ps1')), (ConvertTo-DesktopPathArgument $run), $selectedGame
             if ($selectedGame -eq 'hsr') { $info.Arguments += ' -MaxPositions 2000' }
         }
         $info.WorkingDirectory = $Context.Root

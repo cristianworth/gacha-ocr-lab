@@ -92,3 +92,31 @@ test('desktop prerequisite failure never starts a pilot or inherits a directory'
   assert.equal(started, false); assert.equal(result.result, 'error'); assert.equal(result.directory, null);
   assert.match(result.error, /Missing local model/);
 });
+
+test('Windows desktop wrapper rejects junctions before writing to their target', { skip: process.platform !== 'win32' }, async t => {
+  const { spawnSync } = await import('node:child_process');
+  const { copyFile, mkdtemp, mkdir, readdir, rm, rmdir, symlink } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = await mkdtemp(join(tmpdir(), "desktop wrapper's "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const scripts = join(root, 'scripts'), cache = join(root, '.cache');
+  const parent = join(cache, 'desktop-pilot'), target = join(root, 'outside');
+  await mkdir(scripts); await mkdir(cache); await mkdir(target);
+  await copyFile(join(import.meta.dirname, '..', 'scripts', 'run-desktop-selection.ps1'), join(scripts, 'run-desktop-selection.ps1'));
+  const ps = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const invoke = entry => spawnSync(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(scripts, 'run-desktop-selection.ps1'), '-Game', 'wuwa', '-Action', 'list', '-EntryDirectory', entry], { encoding: 'utf8' });
+  await mkdir(parent);
+  const entry = join(parent, 'entry');
+  await symlink(target, entry, 'junction');
+  let result = invoke(entry);
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(await readdir(target), []);
+  await rm(entry);
+  await rmdir(parent);
+  await mkdir(join(target, 'entry'));
+  await symlink(target, parent, 'junction');
+  result = invoke(entry);
+  assert.notEqual(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(await readdir(join(target, 'entry')), []);
+});
