@@ -1,0 +1,3 @@
+sharedDirectories:
+  - .cache
+  - node_modules
